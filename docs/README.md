@@ -41,7 +41,9 @@ described in Curtis, Banks and Beier 1997, *Computer-Generated Watercolor*
 - **Provenance and licences** - the independent-implementation statement and
   every dependency's licence: [provenance-and-licences.md](provenance-and-licences.md)
 - **Authoring portability** - Lucide icons as watercolour scenes (the
-  closed-subpath-body / open-subpath-mark mapping, per-icon hints), the
+  original closed-subpath-body / open-subpath-mark spike, since replaced by
+  the ink-and-wash mapping in [architecture.md](architecture.md); per-icon
+  hints), the
   JSON-vs-Rust authoring decision, and the mask rasteriser acceleration:
   [authoring-portability.md](authoring-portability.md)
 
@@ -97,7 +99,7 @@ adapter they print and return early.
 | 3. Components + artwork catalogue + export/baked pipeline | **Implemented + tested**: 15 catalogue ids, curated baked assets (5.98 MB, tracked), palette fallback, accent components (fit prop, avatar release, dark opacity). Host-app reports-page integration added. |
 | 4. Showcase pages | **Implemented + tested**: twelve routes wired to the real package, `check`/`test`/`build` clean. Browser pass done (see verification). |
 | 5. Visual verification, performance measurement, docs | **Browser-verified** (Chrome 153, all routes; screenshots in `.playwright-mcp/stage3/`); visual review done (light surfaces strong, dark surfaces murky - see limitations); performance measured (native + browser). Multi-instance measurement and the live reveal at the biggest grids are the unverified remainder. |
-| 6. Lucide icons | **Implemented + tested**: `svg_icon_scene`/`iconScene` map a Lucide element list onto the stencil-and-mark pattern with per-icon hints, and twelve Lucide icons (eleven wishlist proposals plus `cpu`) are baked into the curated asset set (96 files / 4.6 MB). |
+| 6. Lucide icons | **Implemented + tested**: `svg_icon_scene`/`iconScene` paint a Lucide element list as ink and wash (every stroke as a brush line, then a loose underwash over the dry lines) with per-icon hints, and twelve Lucide icons (eleven wishlist proposals plus `cpu`) are baked into the curated asset set (96 files / 4.6 MB; baked with the earlier stencil-and-mark mapping until the bake is re-run). |
 
 ## Limitations
 
