@@ -95,7 +95,7 @@ export interface PlayerOptions extends ArtworkOptions, AssetOptions {
    * still exists: the boot stalls frame presentation for most of a second.
    * A player created once the host is ready runs live. Default true. A still
    * of another palette than the one asked for counts only where live is
-   * unavailable.
+   * unavailable; a driven player then boots the engine and starts finished.
    *
    * A player that does not release after finishing is one its host drives
    * (`seek`, `play`, `paint`), which a still cannot follow. Once the host is
@@ -140,7 +140,8 @@ export interface PlayerOptions extends ArtworkOptions, AssetOptions {
  * fetch, no decode and no canvas context, and its state reads `static` and
  * finished. With `mode: 'auto'` it is still-first whether or not the engine
  * host is ready, since a reveal would have to blank a picture already shown
- * (a still of another palette than the one asked for is not that picture);
+ * (one of another palette than the one asked for gives way to the finished
+ * live frame instead);
  * a player its host drives goes live on the finished frame as
  * `stillUntilReady` describes. `release` is called once, in the task that
  * puts a frame of the canvas's own on screen, and the caller hides the
@@ -1260,6 +1261,8 @@ class Player implements ArtworkPlayer {
   private upgrade: { cancel: () => void; backend?: LiveBackend; canvas?: HTMLCanvasElement } | undefined;
   /** The caller's still, until the canvas shows a frame of its own. */
   private painted: PaintedStill | undefined;
+  /** Live in place of a still of another palette: it starts on the finished frame that still would have shown. */
+  private inPlaceOfStill = false;
   private readonly listeners = new Map<PlayerEvent, Set<Listener>>();
   private readonly durationMs: number;
   private readonly host: EngineHost;
@@ -1504,6 +1507,7 @@ class Player implements ArtworkPlayer {
         console.warn(`[watercolour] ${this.assetKey()?.id ?? 'player'} resolved ${this.options.mode ?? 'auto'} -> ${first} (${reason})`);
       }
     }
+    this.inPlaceOfStill = stillFirst && first === 'live' && assets?.stillOfOtherPalette === true && (driven || this.painted !== undefined);
     const known = assets;
     await this.start([first], async () => fallbackOrder(first, known ?? (await this.availability())));
     if (stillFirst && driven && upgradableStill(this.backend)) this.upgradeWhenReady(known!);
@@ -1676,8 +1680,10 @@ class Player implements ArtworkPlayer {
           return;
         }
         this.currentCanvas = this.backend.canvas;
-        // Any other backend draws to the canvas, over the painted still.
-        if (!(this.backend instanceof PaintedStillBackend)) this.releasePainted();
+        // Any other backend draws to the canvas, over the painted still. Live
+        // run to its end presents nothing until then, and releases it there.
+        const settles = mode === 'live' && this.autoplayAction(this.options.releaseAfterFinish) === 'finish';
+        if (!settles && !(this.backend instanceof PaintedStillBackend)) this.releasePainted();
         this.mode = mode;
         this.error = undefined;
         this.emit('ready');
@@ -1705,7 +1711,7 @@ class Player implements ArtworkPlayer {
   }
 
   private autoplayAction(releaseAfterFinish: boolean | undefined): 'finish' | 'play' | 'wait' {
-    return this.options.startFinished ? 'finish' : autoplayAction(this.motion, this.options.autoplay, releaseAfterFinish);
+    return this.options.startFinished || this.inPlaceOfStill ? 'finish' : autoplayAction(this.motion, this.options.autoplay, releaseAfterFinish);
   }
 
   private createBackend(mode: ResolvedMode): Promise<Backend> {
@@ -1715,7 +1721,12 @@ class Player implements ArtworkPlayer {
         this.emit('statechange');
       },
       onFault: (error) => this.handleFault(error),
-      onProgress: this.options.onProgress,
+      onProgress: this.painted
+        ? (progress, seeking) => {
+            this.releasePainted();
+            this.options.onProgress?.(progress, seeking);
+          }
+        : this.options.onProgress,
     };
     switch (mode) {
       case 'live': {

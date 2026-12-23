@@ -288,8 +288,8 @@ asserts it stays in sync with `scripts/bake-manifest.json`. The fallback applies
 to the bundled set only - an `assetBaseUrl` is served exactly as requested.
 Under `animated`, `mode: 'auto'` does not take a still of another palette than
 the one asked for in place of live: reduced motion renders the finished frame
-live, and a cold engine is booted. Without a GPU, or a free live slot, that still
-is drawn. The `still` presentation and `mode: 'static'` draw it regardless.
+live, and a cold engine is booted. Without a GPU, or a free live slot, the default
+palette's assets are drawn. The `still` presentation and `mode: 'static'` draw it regardless.
 
 ## Performance
 

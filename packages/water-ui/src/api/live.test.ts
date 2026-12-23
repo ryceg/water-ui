@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BAKED_DETAIL } from '../types';
 import { clearSharedStills } from './baked';
 import { EngineHost } from './engine-host';
@@ -1151,6 +1151,9 @@ describe('a still-first player its host drives', () => {
     const noGpu = async () => ({ webgpu: false, adapter: false, reducedMotion: false, offscreenCanvas: false });
     let fetched: string[];
 
+    // The first import of the map outlasts `waitFor` on a slow machine.
+    beforeAll(async () => void (await import('./bundled-assets')), 30_000);
+
     beforeEach(() => {
       fetched = [];
       vi.stubGlobal('fetch', async (url: string) => {
@@ -1160,8 +1163,7 @@ describe('a still-first player its host drives', () => {
     });
 
     /** Runs the player to its first backend, stepping frames for one that waits on the scheduler. */
-    async function resolved(source: ArtworkRef, options: PlayerOptions = {}, warm = false) {
-      const instance = fakeInstance(6);
+    async function resolved(source: ArtworkRef, options: PlayerOptions = {}, warm = false, instance = fakeInstance(6)) {
       const { host, scenes } = coldHost(instance);
       if (warm) await host.warm();
       const { scheduler, frame } = manualScheduler();
@@ -1249,10 +1251,40 @@ describe('a still-first player its host drives', () => {
       expect(release).not.toHaveBeenCalled();
       without.player.dispose();
 
-      const { player } = await resolved({ id: 'plug', palette: 'ember' }, { ...options, paintedStill });
-      expect(player.state.mode).toBe('live');
-      expect(release).toHaveBeenCalledOnce();
+      for (const each of [options, { releaseAfterFinish: true }, { autoplay: 'never' }] as const) {
+        for (const warm of [false, true]) {
+          const instance = fakeInstance(6);
+          const shown: string[][] = [];
+          release.mockImplementation(() => shown.push(renders(instance)));
+          const { player, frame } = await resolved({ id: 'plug', palette: 'ember' }, { ...each, paintedStill }, warm, instance);
+          expect(player.state.mode).toBe('live');
+          await framesUntil(frame, () => shown.length > 0);
+          // Released once, by the finished frame: the canvas is never bare.
+          expect(shown).toEqual([['render@6']]);
+          player.dispose();
+        }
+      }
       expect(fetched).toEqual([]);
+    });
+
+    it('keeps a painted still of another palette when the live frame is never presented', async () => {
+      const release = vi.fn();
+      const instance = fakeInstance(6);
+      instance.render = () => false;
+      const { player, frame } = await resolved({ id: 'plug', palette: 'ember' }, {
+        motion: 'reduced', paintedStill: { kind: 'still', release },
+      }, false, instance);
+      for (let i = 0; i < MAX_UNPRESENTED_RENDERS + 2; i++) frame();
+      expect(instance.tick).toBe(6);
+      expect(release).not.toHaveBeenCalled();
+      player.dispose();
+    });
+
+    it('starts a player its host drives on the finished frame, as the still it replaces was', async () => {
+      const { player, instance, frame } = await resolved({ id: 'plug', palette: 'ember' }, { autoplay: 'never' });
+      await framesUntil(frame, () => renders(instance).length > 0);
+      expect(renders(instance)).toEqual(['render@6']);
+      expect(player.state).toMatchObject({ mode: 'live', motion: 'full', finished: true });
       player.dispose();
     });
 
