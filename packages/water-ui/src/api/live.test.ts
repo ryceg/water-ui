@@ -4,6 +4,7 @@ import { clearSharedStills } from './baked';
 import { EngineHost } from './engine-host';
 import { MAX_UNPRESENTED_RENDERS, type PlayerOptions, createArtworkPlayer } from './playback';
 import { setPresentation } from './presentation';
+import type { ArtworkRef } from './scenes';
 import { Scheduler } from './scheduler';
 import type { WasmModule } from './wasm-types';
 
@@ -1143,6 +1144,130 @@ describe('a still-first player its host drives', () => {
     expect(player.state.mode).toBe('live');
     expect(observed).toEqual([player.canvas]);
     player.dispose();
+  });
+
+  /** `plug` is baked in slate alone, `tab-underline` in ember and water; no `assets`, so the bundle answers. */
+  describe('asked for a palette', () => {
+    const noGpu = async () => ({ webgpu: false, adapter: false, reducedMotion: false, offscreenCanvas: false });
+    let fetched: string[];
+
+    beforeEach(() => {
+      fetched = [];
+      vi.stubGlobal('fetch', async (url: string) => {
+        fetched.push(url);
+        return new Response(new Blob([]));
+      });
+    });
+
+    /** Runs the player to its first backend, stepping frames for one that waits on the scheduler. */
+    async function resolved(source: ArtworkRef, options: PlayerOptions = {}, warm = false) {
+      const instance = fakeInstance(6);
+      const { host, scenes } = coldHost(instance);
+      if (warm) await host.warm();
+      const { scheduler, frame } = manualScheduler();
+      const player = createArtworkPlayer(frameOf().still, source, {
+        width: 32, height: 32, dpr: 1, engineHost: host, scheduler, capabilities: gpu, ...options,
+      });
+      let ready = false;
+      void player.ready.then(() => (ready = true));
+      await vi.waitFor(() => {
+        frame();
+        expect(ready).toBe(true);
+      });
+      return { player, scenes, instance, frame };
+    }
+
+    it('draws the still in reduced motion when it is baked in that palette, the default or an extra one', async () => {
+      for (const [source, dir] of [
+        [{ id: 'plug' }, '/plug/slate/'],
+        [{ id: 'plug', palette: 'slate' }, '/plug/slate/'],
+        [{ id: 'tab-underline', palette: 'water' }, '/tab-underline/water/'],
+      ] as const) {
+        for (const warm of [false, true]) {
+          const { player } = await resolved(source, { motion: 'reduced' }, warm);
+          expect(player.state.mode).toBe('static');
+          expect(fetched.at(-1)).toContain(dir);
+          player.dispose();
+          clearSharedStills();
+        }
+      }
+    });
+
+    it('renders the finished frame live in reduced motion when the still is of another palette', async () => {
+      for (const releaseAfterFinish of [false, true]) {
+        for (const warm of [false, true]) {
+          const { player, scenes, instance, frame } = await resolved({ id: 'plug', palette: 'ember' }, { motion: 'reduced', releaseAfterFinish }, warm);
+          expect(player.state.mode).toBe('live');
+          expect(scenes[0]).toContain('ember');
+          await framesUntil(frame, () => renders(instance).length > 0);
+          expect(renders(instance)).toEqual(['render@6']);
+          expect(player.state.finished).toBe(true);
+          player.dispose();
+        }
+      }
+      expect(fetched).toEqual([]);
+    });
+
+    it('goes live from a cold engine rather than draw a still of another palette', async () => {
+      const { player } = await resolved({ id: 'plug', palette: 'ember' });
+      expect(player.state).toMatchObject({ mode: 'live', motion: 'full' });
+      expect(fetched).toEqual([]);
+      player.dispose();
+    });
+
+    it('paints a customised seed in another palette live, and leaves one in the baked palette its still while the engine is cold', async () => {
+      const options = { motion: 'reduced', releaseAfterFinish: true } as const;
+      for (const [palette, warm, mode] of [
+        [undefined, true, 'live'],
+        [undefined, false, 'static'],
+        ['ember', true, 'live'],
+        ['ember', false, 'live'],
+      ] as const) {
+        const { player } = await resolved({ id: 'plug', palette, seed: 7 }, options, warm);
+        expect(player.state.mode, `${palette} ${warm ? 'warm' : 'cold'}`).toBe(mode);
+        player.dispose();
+      }
+    });
+
+    it('draws the still of another palette where there is no GPU', async () => {
+      for (const motion of ['reduced', 'auto'] as const) {
+        const { player } = await resolved({ id: 'plug', palette: 'ember' }, { motion, capabilities: noGpu });
+        expect(player.state.mode).toBe('static');
+        expect(fetched.at(-1)).toContain('/plug/slate/final-128');
+        player.dispose();
+        clearSharedStills();
+      }
+    });
+
+    it('replaces a painted still of another palette, and keeps it where there is no GPU', async () => {
+      const options = { motion: 'reduced', releaseAfterFinish: true } as const;
+      const release = vi.fn();
+      const paintedStill = { kind: 'still', release } as const;
+
+      const without = await resolved({ id: 'plug', palette: 'ember' }, { ...options, paintedStill, capabilities: noGpu });
+      expect(without.player.state.mode).toBe('static');
+      expect(release).not.toHaveBeenCalled();
+      without.player.dispose();
+
+      const { player } = await resolved({ id: 'plug', palette: 'ember' }, { ...options, paintedStill });
+      expect(player.state.mode).toBe('live');
+      expect(release).toHaveBeenCalledOnce();
+      expect(fetched).toEqual([]);
+      player.dispose();
+    });
+
+    it('trusts a base URL and an explicit still to be in the palette asked for', async () => {
+      const source: ArtworkRef = { id: 'plug', palette: 'ember' };
+      for (const [options, url] of [
+        [{ assetBaseUrl: '/art' }, '/art/plug/ember/final-128.webp'],
+        [{ assets: stills }, '/plug-small.webp'],
+      ] as const) {
+        const { player } = await resolved(source, { motion: 'reduced', ...options });
+        expect(player.state.mode).toBe('static');
+        expect(fetched.at(-1)).toBe(url);
+        player.dispose();
+      }
+    });
   });
 
   describe('over a still the caller already painted', () => {
