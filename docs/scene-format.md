@@ -264,7 +264,7 @@ prefers live to a still that is such a fallback, reduced motion included.
 An artwork's first manifest entry sets its default palette. A later entry for
 the same id bakes an extra palette, served when a host asks for that palette by
 name. `tab-underline` also ships in water, which is the palette a host paints
-navigation in.
+navigation in, and `wash` in water, which a host fills a selected card with.
 
 | Artwork | Default palette |
 |---|---|
